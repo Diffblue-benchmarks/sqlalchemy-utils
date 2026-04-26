@@ -117,6 +117,66 @@ def test_eq_no_context_returns_false_for_non_matching_hash():
     assert not (p == p2)
 
 
+def test_eq_no_context_delegates_to_value_eq_returns_true():
+    """Cover line 55: context is None, value is not Password; delegates to value.__eq__"""
+    p = Password(b'somehash')
+
+    class AlwaysEqual:
+        def __eq__(self, other):
+            return True
+
+    assert p == AlwaysEqual()
+
+
+def test_eq_no_context_delegates_to_value_eq_returns_false():
+    """Cover line 55: context is None, value is not Password; delegates to value.__eq__"""
+    p = Password(b'somehash')
+
+    class NeverEqual:
+        def __eq__(self, other):
+            return False
+
+    assert not (p == NeverEqual())
+
+
+def test_eq_updates_hash_when_verify_returns_new_str_hash():
+    """Cover lines 62, 65, 66, 67: verify_and_update returns (True, new_str_hash)"""
+    try:
+        import flexmock as flexmock_module
+    except ImportError:
+        pytest.skip("flexmock not available")
+
+    context = LazyCryptContext(schemes=['md5_crypt'])
+    flexmock_module.flexmock(context).should_receive('verify_and_update').and_return(
+        (True, 'new_string_hash')
+    )
+
+    p = Password(b'oldhash', context=context)
+    result = p == 'plaintext'
+
+    assert result is True
+    assert p.hash == b'new_string_hash'
+
+
+def test_eq_updates_hash_when_verify_returns_new_bytes_hash():
+    """Cover line 62: verify_and_update returns (True, new_bytes_hash) — no encode needed"""
+    try:
+        import flexmock as flexmock_module
+    except ImportError:
+        pytest.skip("flexmock not available")
+
+    context = LazyCryptContext(schemes=['md5_crypt'])
+    flexmock_module.flexmock(context).should_receive('verify_and_update').and_return(
+        (True, b'new_bytes_hash')
+    )
+
+    p = Password(b'oldhash', context=context)
+    result = p == 'plaintext'
+
+    assert result is True
+    assert p.hash == b'new_bytes_hash'
+
+
 def test_eq_with_context_valid_password(context):
     secret = 'correctpassword'
     hashed = context.hash(secret).encode('utf8')
