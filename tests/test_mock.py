@@ -1,5 +1,6 @@
 import io
 import datetime
+from unittest.mock import patch, MagicMock
 import pytest
 import sqlalchemy as sa
 
@@ -185,3 +186,15 @@ def test_render_literal_value_string_fallback_bindparam():
     stmt = t.insert().values(name="hello")
     engine.execute(stmt)
     assert "hello" in stream.getvalue()
+
+
+def test_create_mock_engine_old_sqlalchemy_fallback():
+    """Test that AttributeError on sa.create_mock_engine falls back to sa.create_engine (lines 52-53)."""
+    fake_engine = MagicMock()
+    with patch.object(sa, 'create_mock_engine', side_effect=AttributeError("old SA")):
+        with patch.object(sa, 'create_engine', return_value=fake_engine) as mock_create_engine:
+            result = create_mock_engine("sqlite://")
+            mock_create_engine.assert_called_once()
+            call_kwargs = mock_create_engine.call_args
+            assert call_kwargs[1].get('strategy') == 'mock' or 'mock' in str(call_kwargs)
+            assert result is fake_engine
