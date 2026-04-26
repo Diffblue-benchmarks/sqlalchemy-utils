@@ -362,6 +362,163 @@ class TestVisitCreateCompositeType:
         assert result == 'CREATE TYPE my_type AS (id INTEGER)'
 
 
+class TestAdaptComposite:
+    """Tests for the adapt_composite closure inside register_psycopg2_composite."""
+
+    def _run_adapt_composite(self, columns, value_obj, adapted_values, dbapi_encoding='utf-8'):
+        from sqlalchemy_utils.types.pg_composite import register_psycopg2_composite
+        from sqlalchemy_utils.types import pg_composite
+
+        mock_composite = MagicMock()
+        mock_composite.name = 'money_type'
+        mock_composite.columns = columns
+
+        mock_dbapi_conn = MagicMock()
+        mock_dbapi_conn.encoding = dbapi_encoding
+
+        captured = {}
+
+        def fake_register_adapter(type_cls, adapter):
+            captured['func'] = adapter
+
+        adapt_call_results = iter(adapted_values)
+
+        mock_asIs_instance = MagicMock()
+
+        with patch.object(pg_composite, 'psycopg2'), \
+             patch.object(pg_composite, 'adapt', side_effect=lambda v: next(adapt_call_results)), \
+             patch.object(pg_composite, 'AsIs', return_value=mock_asIs_instance) as mock_asIs, \
+             patch.object(pg_composite, 'register_adapter', side_effect=fake_register_adapter):
+            register_psycopg2_composite(mock_dbapi_conn, mock_composite)
+            result = captured['func'](value_obj)
+
+        return result, mock_asIs, mock_dbapi_conn
+
+    def test_adapt_composite_returns_asis(self):
+        col = MagicMock()
+        col.name = 'currency'
+        col.type = String()
+
+        value_obj = MagicMock()
+        value_obj.currency = 'USD'
+
+        mock_adapted = MagicMock()
+        mock_adapted.getquoted.return_value = b"'USD'"
+        del mock_adapted.prepare  # ensure no 'prepare' attribute
+
+        result, mock_asIs, _ = self._run_adapt_composite([col], value_obj, [mock_adapted])
+
+        mock_asIs.assert_called_once()
+        assert result is mock_asIs.return_value
+
+    def test_adapt_composite_calls_prepare_when_present(self):
+        from sqlalchemy_utils.types.pg_composite import register_psycopg2_composite
+        from sqlalchemy_utils.types import pg_composite
+
+        col = MagicMock()
+        col.name = 'amount'
+        col.type = String()
+
+        value_obj = MagicMock()
+        value_obj.amount = 42
+
+        mock_adapted = MagicMock()
+        mock_adapted.getquoted.return_value = b'42'
+        # MagicMock has 'prepare' by default via spec-less mock
+
+        mock_dbapi_conn = MagicMock()
+        mock_dbapi_conn.encoding = 'utf-8'
+
+        captured = {}
+
+        def fake_register_adapter(type_cls, adapter):
+            captured['func'] = adapter
+
+        with patch.object(pg_composite, 'psycopg2'), \
+             patch.object(pg_composite, 'adapt', return_value=mock_adapted), \
+             patch.object(pg_composite, 'AsIs'), \
+             patch.object(pg_composite, 'register_adapter', side_effect=fake_register_adapter):
+            register_psycopg2_composite(mock_dbapi_conn, MagicMock(name='money_type', columns=[col]))
+            captured['func'](value_obj)
+
+        mock_adapted.prepare.assert_called_once_with(mock_dbapi_conn)
+
+    def test_adapt_composite_without_prepare(self):
+        from sqlalchemy_utils.types.pg_composite import register_psycopg2_composite
+        from sqlalchemy_utils.types import pg_composite
+
+        col = MagicMock()
+        col.name = 'amount'
+        col.type = String()
+
+        value_obj = MagicMock()
+        value_obj.amount = 99
+
+        mock_adapted = MagicMock(spec=['getquoted'])
+        mock_adapted.getquoted.return_value = b'99'
+
+        mock_dbapi_conn = MagicMock()
+        mock_dbapi_conn.encoding = 'utf-8'
+
+        captured = {}
+
+        def fake_register_adapter(type_cls, adapter):
+            captured['func'] = adapter
+
+        mock_asIs = MagicMock()
+
+        with patch.object(pg_composite, 'psycopg2'), \
+             patch.object(pg_composite, 'adapt', return_value=mock_adapted), \
+             patch.object(pg_composite, 'AsIs', mock_asIs), \
+             patch.object(pg_composite, 'register_adapter', side_effect=fake_register_adapter):
+            register_psycopg2_composite(mock_dbapi_conn, MagicMock(name='money_type', columns=[col]))
+            captured['func'](value_obj)
+
+        mock_asIs.assert_called_once()
+
+    def test_adapt_composite_formats_sql_correctly(self):
+        from sqlalchemy_utils.types.pg_composite import register_psycopg2_composite
+        from sqlalchemy_utils.types import pg_composite
+
+        col = MagicMock()
+        col.name = 'currency'
+        col.type = String()
+
+        value_obj = MagicMock()
+        value_obj.currency = 'USD'
+
+        mock_adapted = MagicMock(spec=['getquoted'])
+        mock_adapted.getquoted.return_value = b"'USD'"
+
+        mock_dbapi_conn = MagicMock()
+        mock_dbapi_conn.encoding = 'utf-8'
+
+        captured = {}
+        asIs_calls = []
+
+        def fake_register_adapter(type_cls, adapter):
+            captured['func'] = adapter
+
+        def fake_asIs(sql):
+            asIs_calls.append(sql)
+            return MagicMock()
+
+        mock_composite = MagicMock()
+        mock_composite.name = 'money_type'
+        mock_composite.columns = [col]
+
+        with patch.object(pg_composite, 'psycopg2'), \
+             patch.object(pg_composite, 'adapt', return_value=mock_adapted), \
+             patch.object(pg_composite, 'AsIs', side_effect=fake_asIs), \
+             patch.object(pg_composite, 'register_adapter', side_effect=fake_register_adapter):
+            register_psycopg2_composite(mock_dbapi_conn, mock_composite)
+            captured['func'](value_obj)
+
+        assert len(asIs_calls) == 1
+        assert 'USD' in asIs_calls[0]
+        assert 'money_type' in asIs_calls[0] or '::' in asIs_calls[0]
+
+
 class TestVisitDropCompositeType:
     def test_visit_drop_composite_type_sql(self):
         mock_type = MagicMock()
