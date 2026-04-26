@@ -1,3 +1,7 @@
+import sys
+import types
+import unittest.mock
+
 import pytest
 
 from sqlalchemy_utils.exceptions import ImproperlyConfigured
@@ -134,3 +138,107 @@ class TestTimezoneTypeProcessResultValue:
         tz_type = TimezoneType(backend='dateutil')
         result = tz_type.process_result_value('US/Eastern', None)
         assert isinstance(result, tzfile)
+
+
+class TestTimezoneTypeInitImportErrors:
+    """Tests targeting the ImportError branches and mocked-success branches."""
+
+    def _make_dateutil_modules(self):
+        mock_tzfile = type('tzfile', (), {'_filename': 'UTC'})
+        mock_zonefile_instance = unittest.mock.MagicMock()
+
+        mock_tz_mod = types.ModuleType('dateutil.tz')
+        mock_tz_mod.tzfile = mock_tzfile
+
+        mock_zoneinfo_mod = types.ModuleType('dateutil.zoneinfo')
+        mock_zoneinfo_mod.get_zonefile_instance = lambda: mock_zonefile_instance
+
+        mock_dateutil_mod = types.ModuleType('dateutil')
+
+        return mock_dateutil_mod, mock_tz_mod, mock_zoneinfo_mod, mock_tzfile
+
+    def _make_pytz_modules(self):
+        mock_BaseTzInfo = type('BaseTzInfo', (), {})
+        mock_timezone_fn = unittest.mock.MagicMock()
+
+        mock_pytz_mod = types.ModuleType('pytz')
+        mock_pytz_mod.timezone = mock_timezone_fn
+
+        mock_pytz_tzinfo_mod = types.ModuleType('pytz.tzinfo')
+        mock_pytz_tzinfo_mod.BaseTzInfo = mock_BaseTzInfo
+
+        return mock_pytz_mod, mock_pytz_tzinfo_mod, mock_BaseTzInfo, mock_timezone_fn
+
+    def test_dateutil_backend_success_sets_python_type(self, monkeypatch):
+        mock_dateutil_mod, mock_tz_mod, mock_zoneinfo_mod, mock_tzfile = self._make_dateutil_modules()
+        monkeypatch.setitem(sys.modules, 'dateutil', mock_dateutil_mod)
+        monkeypatch.setitem(sys.modules, 'dateutil.tz', mock_tz_mod)
+        monkeypatch.setitem(sys.modules, 'dateutil.zoneinfo', mock_zoneinfo_mod)
+
+        tz_type = TimezoneType(backend='dateutil')
+
+        assert tz_type.python_type is mock_tzfile
+
+    def test_dateutil_backend_success_sets_to(self, monkeypatch):
+        mock_dateutil_mod, mock_tz_mod, mock_zoneinfo_mod, mock_tzfile = self._make_dateutil_modules()
+        monkeypatch.setitem(sys.modules, 'dateutil', mock_dateutil_mod)
+        monkeypatch.setitem(sys.modules, 'dateutil.tz', mock_tz_mod)
+        monkeypatch.setitem(sys.modules, 'dateutil.zoneinfo', mock_zoneinfo_mod)
+
+        tz_type = TimezoneType(backend='dateutil')
+
+        assert callable(tz_type._to)
+
+    def test_dateutil_backend_success_sets_from(self, monkeypatch):
+        mock_dateutil_mod, mock_tz_mod, mock_zoneinfo_mod, mock_tzfile = self._make_dateutil_modules()
+        monkeypatch.setitem(sys.modules, 'dateutil', mock_dateutil_mod)
+        monkeypatch.setitem(sys.modules, 'dateutil.tz', mock_tz_mod)
+        monkeypatch.setitem(sys.modules, 'dateutil.zoneinfo', mock_zoneinfo_mod)
+
+        tz_type = TimezoneType(backend='dateutil')
+
+        obj = mock_tzfile()
+        obj._filename = '/usr/share/zoneinfo/UTC'
+        assert tz_type._from(obj) == '/usr/share/zoneinfo/UTC'
+
+    def test_dateutil_import_error_raises_improperly_configured(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, 'dateutil', None)
+        monkeypatch.setitem(sys.modules, 'dateutil.tz', None)
+        monkeypatch.setitem(sys.modules, 'dateutil.zoneinfo', None)
+
+        with pytest.raises(ImproperlyConfigured, match='python-dateutil'):
+            TimezoneType(backend='dateutil')
+
+    def test_pytz_backend_success_sets_python_type(self, monkeypatch):
+        mock_pytz_mod, mock_pytz_tzinfo_mod, mock_BaseTzInfo, mock_timezone_fn = self._make_pytz_modules()
+        monkeypatch.setitem(sys.modules, 'pytz', mock_pytz_mod)
+        monkeypatch.setitem(sys.modules, 'pytz.tzinfo', mock_pytz_tzinfo_mod)
+
+        tz_type = TimezoneType(backend='pytz')
+
+        assert tz_type.python_type is mock_BaseTzInfo
+
+    def test_pytz_backend_success_sets_to(self, monkeypatch):
+        mock_pytz_mod, mock_pytz_tzinfo_mod, mock_BaseTzInfo, mock_timezone_fn = self._make_pytz_modules()
+        monkeypatch.setitem(sys.modules, 'pytz', mock_pytz_mod)
+        monkeypatch.setitem(sys.modules, 'pytz.tzinfo', mock_pytz_tzinfo_mod)
+
+        tz_type = TimezoneType(backend='pytz')
+
+        assert tz_type._to is mock_timezone_fn
+
+    def test_pytz_backend_success_sets_from(self, monkeypatch):
+        mock_pytz_mod, mock_pytz_tzinfo_mod, mock_BaseTzInfo, mock_timezone_fn = self._make_pytz_modules()
+        monkeypatch.setitem(sys.modules, 'pytz', mock_pytz_mod)
+        monkeypatch.setitem(sys.modules, 'pytz.tzinfo', mock_pytz_tzinfo_mod)
+
+        tz_type = TimezoneType(backend='pytz')
+
+        assert tz_type._from is str
+
+    def test_pytz_import_error_raises_improperly_configured(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, 'pytz', None)
+        monkeypatch.setitem(sys.modules, 'pytz.tzinfo', None)
+
+        with pytest.raises(ImproperlyConfigured, match='pytz'):
+            TimezoneType(backend='pytz')
