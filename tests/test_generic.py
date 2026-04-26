@@ -1,6 +1,7 @@
 import pytest
 import sqlalchemy as sa
 from sqlalchemy import Column, Integer, String, create_engine
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import declarative_base, Session, class_mapper
 
 from sqlalchemy_utils.generic import (
@@ -309,3 +310,64 @@ def test_generic_relationship_with_string_column_names():
     prop = mapper.get_property('ref')
     assert prop.discriminator is not None
     assert prop.id is not None
+
+
+# -------------------------------------------------------------------
+# _column_to_property with hybrid_property (lines 129-132)
+# -------------------------------------------------------------------
+
+def test_column_to_property_with_hybrid_property_discriminator():
+    # Build a model that uses a hybrid_property as the generic discriminator.
+    # This exercises the isinstance(column, hybrid_property) branch in
+    # GenericRelationshipProperty._column_to_property (lines 129-132).
+    Base3 = declarative_base()
+
+    class HybridTag(Base3):
+        __tablename__ = 'hybrid_tag'
+        id = Column(Integer, primary_key=True)
+        object_id = Column(Integer)
+        _object_type = Column('object_type', String(255))
+
+        @hybrid_property
+        def object_type(self):
+            return self._object_type
+
+        object = generic_relationship(object_type, object_id)
+
+    engine3 = create_engine('sqlite://')
+    Base3.metadata.create_all(engine3)
+
+    mapper = class_mapper(HybridTag)
+    prop = mapper.get_property('object')
+    # discriminator should be resolved via the hybrid_property branch
+    assert prop.discriminator is not None
+
+
+def test_column_to_property_with_hybrid_property_returns_descriptor():
+    # Directly call _column_to_property with a hybrid_property instance
+    # to verify it looks up and returns the matching orm descriptor.
+    Base4 = declarative_base()
+
+    class HybridTag2(Base4):
+        __tablename__ = 'hybrid_tag2'
+        id = Column(Integer, primary_key=True)
+        object_id = Column(Integer)
+        _object_type = Column('object_type2', String(255))
+
+        @hybrid_property
+        def object_type(self):
+            return self._object_type
+
+        object = generic_relationship(object_type, object_id)
+
+    engine4 = create_engine('sqlite://')
+    Base4.metadata.create_all(engine4)
+
+    mapper = class_mapper(HybridTag2)
+    prop = mapper.get_property('object')
+
+    # Retrieve the raw hybrid_property from the class dict
+    raw_hybrid = HybridTag2.__dict__['object_type']
+
+    result = prop._column_to_property(raw_hybrid)
+    assert result is not None
