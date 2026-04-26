@@ -1,7 +1,9 @@
 """
 Tests for sqlalchemy_utils.aggregates module.
 """
+import types
 from collections import defaultdict
+from unittest.mock import MagicMock, patch
 
 import pytest
 import sqlalchemy as sa
@@ -15,6 +17,7 @@ from sqlalchemy_utils.aggregates import (
     aggregate_expression,
     aggregated,
     aggregated_attrs,
+    local_condition,
 )
 
 
@@ -505,3 +508,102 @@ class TestAggregatedValueUpdateQueryMultiLevel:
         result = value.update_query([product])
         assert hasattr(result, "table")
         assert result.table is _Catalog2.__table__
+
+
+# ---------------------------------------------------------------------------
+# local_condition tests
+# ---------------------------------------------------------------------------
+
+
+class TestLocalConditionSecondaryBranch:
+    """Cover lines 402-403: prop.secondary is not None uses pairs[1][0]."""
+
+    def test_secondary_not_none_uses_pairs_index_1(self):
+        mock_parent_col = MagicMock()
+        mock_result = MagicMock()
+        mock_parent_col.in_.return_value = mock_result
+
+        pairs = [
+            (MagicMock(), MagicMock()),
+            (mock_parent_col, MagicMock()),
+        ]
+
+        prop = types.SimpleNamespace(
+            secondary=object(),
+            local_remote_pairs=pairs,
+            mapper=MagicMock(),
+        )
+
+        obj = types.SimpleNamespace(the_key=99)
+
+        with patch("sqlalchemy_utils.aggregates.get_column_key", return_value="the_key"):
+            result = local_condition(prop, [obj])
+
+        mock_parent_col.in_.assert_called_once_with([99])
+        assert result is mock_result
+
+    def test_secondary_not_none_returns_none_when_no_objects(self):
+        mock_parent_col = MagicMock()
+
+        pairs = [
+            (MagicMock(), MagicMock()),
+            (mock_parent_col, MagicMock()),
+        ]
+
+        prop = types.SimpleNamespace(
+            secondary=object(),
+            local_remote_pairs=pairs,
+            mapper=MagicMock(),
+        )
+
+        with patch("sqlalchemy_utils.aggregates.get_column_key", return_value="the_key"):
+            result = local_condition(prop, [])
+
+        assert result is None
+
+
+class TestLocalConditionObjectDeletedError:
+    """Cover lines 414-415: ObjectDeletedError is caught and skipped."""
+
+    def test_object_deleted_error_is_silently_skipped(self):
+        class _DeletedObj:
+            def __getattr__(self, name):
+                raise sa.orm.exc.ObjectDeletedError(None, "Instance deleted")
+
+        mock_parent_col = MagicMock()
+        pairs = [(mock_parent_col, MagicMock())]
+
+        prop = types.SimpleNamespace(
+            secondary=None,
+            local_remote_pairs=pairs,
+            mapper=MagicMock(),
+        )
+
+        with patch("sqlalchemy_utils.aggregates.get_column_key", return_value="val"):
+            result = local_condition(prop, [_DeletedObj()])
+
+        assert result is None
+
+    def test_object_deleted_error_skipped_mixed_objects(self):
+        class _DeletedObj:
+            def __getattr__(self, name):
+                raise sa.orm.exc.ObjectDeletedError(None, "Instance deleted")
+
+        mock_parent_col = MagicMock()
+        mock_result = MagicMock()
+        mock_parent_col.in_.return_value = mock_result
+        pairs = [(mock_parent_col, MagicMock())]
+
+        prop = types.SimpleNamespace(
+            secondary=None,
+            local_remote_pairs=pairs,
+            mapper=MagicMock(),
+        )
+
+        good_obj = types.SimpleNamespace(val=7)
+
+        with patch("sqlalchemy_utils.aggregates.get_column_key", return_value="val"):
+            result = local_condition(prop, [_DeletedObj(), good_obj])
+
+        mock_parent_col.in_.assert_called_once_with([7])
+        assert result is mock_result
