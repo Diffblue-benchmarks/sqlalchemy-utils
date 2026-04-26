@@ -383,6 +383,24 @@ def test_table_name_from_instance():
     assert table_name(user) == 'user'
 
 
+def test_table_name_from_object_with_table_but_no_tablename():
+    class FakeTable:
+        name = 'fake_table'
+
+    class ObjWithTable:
+        __table__ = FakeTable()
+
+    assert table_name(ObjWithTable) == 'fake_table'
+
+
+def test_table_name_returns_none_when_no_tablename_or_table():
+    class PlainObj:
+        pass
+
+    result = table_name(PlainObj)
+    assert result is None
+
+
 # ---- getattrs ----------------------------------------------------------------
 
 
