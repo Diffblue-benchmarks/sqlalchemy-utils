@@ -251,6 +251,42 @@ def test_get_mapper_unknown_table_raises():
         get_mapper(unknown_table)
 
 
+def test_get_mapper_from_column():
+    # Covers line 269: isinstance(mixed, sa.Column) branch
+    col = User.__table__.c.id
+    mapper = get_mapper(col)
+    assert mapper.class_ is User
+
+
+def test_get_mapper_from_table_alias():
+    # Covers line 278: isinstance(mixed, sa.sql.selectable.Alias) branch
+    alias = User.__table__.alias('user_alias')
+    mapper = get_mapper(alias)
+    assert mapper.class_ is User
+
+
+def test_get_mapper_multiple_mappers_raises():
+    # Covers line 292: multiple mappers found for a table
+    from unittest.mock import patch, MagicMock
+    from sqlalchemy.orm import mapperlib
+
+    fake_mapper1 = MagicMock()
+    fake_mapper1.tables = [User.__table__]
+    fake_mapper2 = MagicMock()
+    fake_mapper2.tables = [User.__table__]
+
+    if hasattr(mapperlib, '_all_registries'):
+        fake_registry = MagicMock()
+        fake_registry.mappers = {fake_mapper1, fake_mapper2}
+        with patch.object(mapperlib, '_all_registries', return_value=[fake_registry]):
+            with pytest.raises(ValueError, match="Multiple mappers found"):
+                get_mapper(User.__table__)
+    else:
+        with patch.object(mapperlib, '_mapper_registry', [fake_mapper1, fake_mapper2]):
+            with pytest.raises(ValueError, match="Multiple mappers found"):
+                get_mapper(User.__table__)
+
+
 # ---- get_bind ----------------------------------------------------------------
 
 
