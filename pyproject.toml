@@ -91,6 +91,9 @@ test_all = [
     "cryptography>=0.6",
 ]
 
+[tool.coverage.run]
+branch = true
+
 [tool.ruff]
 extend-exclude = [
     "docs",
