@@ -393,3 +393,115 @@ class TestAggregationManagerConstructAggregateQueries:
 
         db_session.refresh(cat)
         assert cat.product_count == 3
+
+
+# ---------------------------------------------------------------------------
+# Multi-level relationship (else-branch) in AggregatedValue.update_query
+# Lines 465-471 in aggregates.py
+# ---------------------------------------------------------------------------
+
+_Base2 = declarative_base()
+
+
+class _Catalog2(_Base2):
+    __tablename__ = "agg2_catalog"
+    id = sa.Column(sa.Integer, primary_key=True)
+    name = sa.Column(sa.String(100))
+    product_count = sa.Column(sa.Integer, default=0)
+    categories = relationship("_Category2", back_populates="catalog")
+
+
+class _Category2(_Base2):
+    __tablename__ = "agg2_category"
+    id = sa.Column(sa.Integer, primary_key=True)
+    name = sa.Column(sa.String(100))
+    catalog_id = sa.Column(sa.Integer, sa.ForeignKey("agg2_catalog.id"))
+    catalog = relationship("_Catalog2", back_populates="categories")
+    products = relationship("_Product2", back_populates="category")
+
+
+class _Product2(_Base2):
+    __tablename__ = "agg2_product"
+    id = sa.Column(sa.Integer, primary_key=True)
+    name = sa.Column(sa.String(100))
+    category_id = sa.Column(sa.Integer, sa.ForeignKey("agg2_category.id"))
+    category = relationship("_Category2", back_populates="products")
+
+
+sa.orm.configure_mappers()
+
+
+@pytest.fixture(scope="module")
+def engine2():
+    eng = create_engine("sqlite:///:memory:")
+    _Base2.metadata.create_all(eng)
+    yield eng
+    _Base2.metadata.drop_all(eng)
+
+
+@pytest.fixture
+def db_session2(engine2):
+    conn = engine2.connect()
+    trans = conn.begin()
+    sess = Session(bind=conn)
+    yield sess
+    sess.close()
+    trans.rollback()
+    conn.close()
+
+
+class TestAggregatedValueUpdateQueryMultiLevel:
+    """Tests for the else-branch in AggregatedValue.update_query (multi-level path)."""
+
+    def _make_value(self):
+        col = sa.Column(sa.Integer)
+        return AggregatedValue(
+            class_=_Catalog2,
+            attr=col,
+            path="categories.products",
+            expr=sa.func.count("1"),
+        )
+
+    def test_multi_level_relationships_length(self):
+        value = self._make_value()
+        assert len(value.relationships) == 2
+
+    def test_update_query_multi_level_returns_none_for_empty_objects(self):
+        value = self._make_value()
+        result = value.update_query([])
+        assert result is None
+
+    def test_update_query_multi_level_returns_query_for_objects(self, db_session2):
+        value = self._make_value()
+        catalog = _Catalog2(name="MyCatalog")
+        db_session2.add(catalog)
+        db_session2.flush()
+
+        category = _Category2(name="MyCategory", catalog=catalog)
+        db_session2.add(category)
+        db_session2.flush()
+
+        product = _Product2(name="MyProduct", category=category)
+        db_session2.add(product)
+        db_session2.flush()
+
+        result = value.update_query([product])
+        assert result is not None
+
+    def test_update_query_multi_level_result_is_update_construct(self, db_session2):
+        value = self._make_value()
+        catalog = _Catalog2(name="Catalog2")
+        db_session2.add(catalog)
+        db_session2.flush()
+
+        category = _Category2(name="Cat2", catalog=catalog)
+        db_session2.add(category)
+        db_session2.flush()
+
+        product = _Product2(name="Prod2", category=category)
+        db_session2.add(product)
+        db_session2.flush()
+
+        result = value.update_query([product])
+        assert hasattr(result, "table")
+        assert result.table is _Catalog2.__table__
