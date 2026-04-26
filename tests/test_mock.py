@@ -143,3 +143,45 @@ def test_create_mock_engine_from_engine_url():
     meta.create_all(engine)
     output = stream.getvalue()
     assert "url_tbl" in output
+
+
+def test_render_literal_value_integer_bindparam():
+    stream = io.StringIO()
+    engine = create_mock_engine("sqlite://", stream=stream)
+    meta = sa.MetaData()
+    t = sa.Table("t_int_bp", meta, sa.Column("x", sa.Integer))
+    stmt = t.insert().values(x=42)
+    engine.execute(stmt)
+    assert "42" in stream.getvalue()
+
+
+def test_render_literal_value_date_bindparam():
+    stream = io.StringIO()
+    engine = create_mock_engine("sqlite://", stream=stream)
+    meta = sa.MetaData()
+    t = sa.Table("t_date_bp", meta, sa.Column("d", sa.Date))
+    d = datetime.date(2023, 6, 15)
+    stmt = t.insert().values(d=d)
+    engine.execute(stmt)
+    assert "2023-06-15" in stream.getvalue()
+
+
+def test_render_literal_value_datetime_bindparam():
+    stream = io.StringIO()
+    engine = create_mock_engine("sqlite://", stream=stream)
+    meta = sa.MetaData()
+    t = sa.Table("t_dt_bp", meta, sa.Column("dt", sa.DateTime))
+    dt = datetime.datetime(2023, 6, 15, 10, 30, 0)
+    stmt = t.insert().values(dt=dt)
+    engine.execute(stmt)
+    assert "2023-06-15" in stream.getvalue()
+
+
+def test_render_literal_value_string_fallback_bindparam():
+    stream = io.StringIO()
+    engine = create_mock_engine("sqlite://", stream=stream)
+    meta = sa.MetaData()
+    t = sa.Table("t_str_bp", meta, sa.Column("name", sa.String))
+    stmt = t.insert().values(name="hello")
+    engine.execute(stmt)
+    assert "hello" in stream.getvalue()
